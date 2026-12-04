@@ -94,6 +94,7 @@ class WorkerThread(QThread):
         name = args["name"]
         is_print_to_pdf = args["print_to_pdf"]
         drive_link = args["drive_link"]
+        video_path = args["video_path"]
 
         # Initiation of Uploading and/or printing tasks
         if isUploadOnline:
@@ -101,7 +102,7 @@ class WorkerThread(QThread):
             if not img_path:
                 print('img_path is None')
                 return
-            processed_img_path = self.upload_worker.upload_and_overlay(img_path, name, drive_link)
+            processed_img_path = self.upload_worker.upload_and_overlay(img_path, video_path, name, drive_link)
             
             return processed_img_path
         else:

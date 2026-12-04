@@ -1,0 +1,4 @@
+1. ADD Video thumbnail with a video icon to the captures view
+2. make status label work, adding processing video status, adding a shot counter in the status label, 
+3. put in the shots field how many shots can be done
+4. remember google Login

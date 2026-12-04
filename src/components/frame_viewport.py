@@ -5,7 +5,7 @@ from icecream import ic
 from components.resource_path_helper import resource_path
 
 class FrameViewport(QGraphicsView):
-    placeholder_added = Signal(dict)
+    placeholder_list_changed = Signal(dict)
     qr_code_placeholder_added = Signal(dict)
 
     def __init__(self, img_path=None):
@@ -27,6 +27,7 @@ class FrameViewport(QGraphicsView):
         if img_path:
             self.set_pixmap(img_path)
         self.rectangles = []
+        self.current_placeholder_id = 1
 
         self.zoom_factor = 1.05
     
@@ -37,7 +38,7 @@ class FrameViewport(QGraphicsView):
         return self.is_qr_code_mode
     
     def set_pixmap(self, img_path:str):
-        if img_path and img_path != "":
+        if img_path:
             self.pixmap = QPixmap(img_path)
         else:
             self.pixmap = QPixmap(resource_path("assets/imgs/Rectangle.png"))
@@ -60,14 +61,15 @@ class FrameViewport(QGraphicsView):
         self.scene.addItem(self.qr_code_rect_item)
         
     def setPlaceholderList(self, placeholders:list):
-        # clear the scene of placeholders
+        # clear the scene of placeholders of previous preset
         for placeholder_item in self.rectangles:
-            self.scene.removeItem(placeholder_item)
+            self.scene.removeItem(placeholder_item["rect"])
 
         self.rectangles.clear()
+        self.current_placeholder_id = 1
         self.resetTransform()
 
-        # go through all placeholders in the list
+        # go through all the new placeholders in the list
         for placeholder in placeholders:
             adjusted_rect = QRectF(
                 placeholder["x"], 
@@ -76,11 +78,11 @@ class FrameViewport(QGraphicsView):
                 placeholder["height"]
                 )
             # print(f'after: real values: {placeholder} adjusted values: {adjusted_rect}')
-            self.rectangles.append(QGraphicsRectItem(adjusted_rect))
+            self.rectangles.append({"id": self.current_placeholder_id, "rect": QGraphicsRectItem(adjusted_rect)})
 
         # and add them to the scene
         for placeholder in self.rectangles:
-            self.scene.addItem(placeholder)
+            self.scene.addItem(placeholder["rect"])
 
 
     def wheelEvent(self, event: QWheelEvent):
@@ -105,8 +107,13 @@ class FrameViewport(QGraphicsView):
         elif event.button() == Qt.RightButton:
             # Check if a rectangle was clicked, and remove it if so
             for rect_item in self.rectangles:
-                if rect_item.rect().contains(scene_pos):
-                    self.scene.removeItem(rect_item)
+                if rect_item["rect"].rect().contains(scene_pos):
+                    # remove in placeholders list
+                    # we need to find a way to identify the rectangle being removed
+                    self.placeholder_list_changed.emit({"placeholder_id": rect_item["id"], "action": "delete"})
+
+                    # remove in the scene
+                    self.scene.removeItem(rect_item["rect"])
                     self.rectangles.remove(rect_item)
                     break
 
@@ -145,6 +152,10 @@ class FrameViewport(QGraphicsView):
 
             scale_factor_x = self.scene.width() / self.pixmap.width()
             scale_factor_y = self.scene.height() / self.pixmap.height() 
+            print(f"self.scene.width(): {self.scene.width()} | self.scene.height(): {self.scene.height()}")
+            print(f"self.pixmap.width(): {self.pixmap.width()} | self.pixmap.height(): {self.pixmap.height()}")
+            print(f"scale_x: {scale_x} | scale_y: {scale_y}")
+            print(f"scale_factor_x: {scale_factor_x} | scale_factor_y: {scale_factor_y}")
 
             # Apply linear interpolation to scale the rectangle coordinates and dimensions
             scaled_rect = QRectF(
@@ -169,15 +180,18 @@ class FrameViewport(QGraphicsView):
                 self.qr_code_placeholder_added.emit(qr_code_placeholder_dict)
                 # print(f"QR Code Box: {scaled_rect}")
             else:
-                self.rectangles.append(self.current_rect_item)
+                self.rectangles.append({"id": self.current_placeholder_id, "rect": self.current_rect_item})
                 placeholder_dict = {
-                    "count": str(len(self.rectangles)), 
+                    "placeholder_id": str(self.current_placeholder_id),
+                    "action": "add",
                     "x": scaled_rect.x(), 
                     "y": scaled_rect.y(), 
                     "width": scaled_rect.width(), 
                     "height": scaled_rect.height()
                     }
                 # print(f"before: Rectangle coordinates relative to the image (real resolution): {placeholder_dict}")
-                self.placeholder_added.emit(placeholder_dict)
+                self.placeholder_list_changed.emit(placeholder_dict)
+                self.current_placeholder_id += 1 # increase the "id" for the placeholders each add new one, to have a unique identifier
+
             self.start_point = None
             self.current_rect_item = None

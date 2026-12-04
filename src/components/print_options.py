@@ -126,7 +126,7 @@ class PrintOptions(QWidget):
         pageHeight = self.height_custom.text()
         pageWidth = self.width_custom.text()
         drive_link = self.online_uploader.get_drive_folder_id()
-
+        video_path = self.frame_presets.getCurrentVideo()
         valid = self.validate(path, pageHeight, pageWidth, drive_link)
 
         if not valid:
@@ -162,6 +162,7 @@ class PrintOptions(QWidget):
                 "size_str": f'{custom_size.width()}x{custom_size.height()}',
                 "frame_name": current_frame_name,
                 "print_to_pdf": print_to_pdf,
+                "video_path": video_path,
                 "drive_link": drive_link
                 })
         else:

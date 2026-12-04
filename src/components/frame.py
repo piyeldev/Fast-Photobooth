@@ -24,15 +24,19 @@ class FramePresets(QObject):
         self._current_index = 0
 
         self._current_image_overlayed_path = None
+        self._current_video_path = None
 
     def getPresets(self):
         return self._presets
+
+    def getPlaceholderCount(self, index):
+        return len(self._presets[index]["placeholders"])
     
     def setCurrentActivePreset(self, index):
         self._current_index = index
     
     def getCurrentIndex(self):
-        return self._current_index;
+        return self._current_index
     
     def deletePreset(self, index):
         self._presets.pop(index)
@@ -49,6 +53,12 @@ class FramePresets(QObject):
     def addPlaceholderToPreset(self, index:int, placeholder:dict):
         self._presets[index]["placeholders"].append(placeholder)
     
+    def removePlaceholderFromPreset(self, index:int, identifier:str):
+        placeholders = self._presets[index]["placeholders"]
+        for placeholder_item in placeholders:
+            if placeholder_item["placeholder_id"] == identifier:
+                placeholders.remove(placeholder_item)
+    
     def setCurrentOverlayedImage(self, path:str):
         self._current_image_overlayed_path = path
 
@@ -63,3 +73,9 @@ class FramePresets(QObject):
         if current_preset_qr_placeholder:
             return False
         return True
+
+    def setCurrentVideo(self, path: str):
+        self._current_video_path = path
+
+    def getCurrentVideo(self):
+        return self._current_video_path

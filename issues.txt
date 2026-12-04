@@ -1,3 +1,0 @@
-1. make the camera choosable - DONE
-
-1. make jew the new executable and create tutorial on how to download droidcam client

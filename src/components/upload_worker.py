@@ -1,5 +1,6 @@
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload
 from google.oauth2 import service_account
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
@@ -45,12 +46,12 @@ class UploadWorker(QObject):
 
     
     
-    def upload_and_overlay(self, img_path:str, name: str, drive_link: str):
+    def upload_and_overlay(self, img_path:str, video_path: str, name: str, drive_link: str):
         current_index = self.frame_presets.getCurrentIndex()
         position = self.frame_presets.getPresets()[current_index]["qr_code_placeholder"]
         image_path = img_path
         image = Image.open(image_path)
-        file_link = self.upload_photo(image_path, name, drive_link)
+        file_link = self.upload_photo(image_path, video_path, name, drive_link)
         if not file_link:
             return
         
@@ -69,41 +70,70 @@ class UploadWorker(QObject):
         else:
             return image_path
         
-    def upload_photo(self, image_path:str, name: str, drive_id: str, retries: int = 3):
+    def upload_photo(self, image_path:str, video_path: str, name: str, drive_id: str, retries: int = 3):
         try:
             self.service = self.authenticator.get_service_var()
-            file_name = f'{name}-{os.path.basename(image_path)}'
-            file_metadata = {"name": file_name, "parents": [drive_id]}
 
-            # Upload the file
-            file = self.service.files().create(
-                body=file_metadata,
-                media_body=image_path,
-                fields="id"  # Only requesting the file ID in response
+            # 1. Create a new folder
+            folder_metadata = {
+                "name": name,
+                "mimeType": "application/vnd.google-apps.folder",
+                "parents": [drive_id]
+            }
+
+            folder = self.service.files().create(
+                body=folder_metadata,
+                fields="id, webViewLink"
             ).execute()
 
-            file_id = file.get('id')
+            folder_id = folder.get("id")
 
-            # Set the permissions to make it shareable
+            # 2. Set folder permissions (anyone with link can view)
             permission = {
-                'type': 'anyone',
-                'role': 'reader'
+                "type": "anyone",
+                "role": "reader"
             }
+
             self.service.permissions().create(
-                fileId=file_id,
+                fileId=folder_id,
                 body=permission
             ).execute()
 
-            # Generate the direct link to the file
-            file_link = f"https://drive.google.com/uc?id={file_id}&export=download"
-             
-            return file_link            
+            # 3. Upload image
+            image_metadata = {
+                "name": f"image{os.path.splitext(image_path)[1]}",
+                "parents": [folder_id]
+            }
+
+            self.service.files().create(
+                body=image_metadata,
+                media_body=MediaFileUpload(image_path, resumable=True),
+                fields="id"
+            ).execute()
+
+            # 4. Upload video (if provided)
+            if video_path != "":
+                video_metadata = {
+                    "name": f"video{os.path.splitext(video_path)[1]}",
+                    "parents": [folder_id]
+                }
+
+                self.service.files().create(
+                    body=video_metadata,
+                    media_body=MediaFileUpload(video_path, resumable=True),
+                    fields="id"
+                ).execute()
+
+            # 5. Return the folder link
+            folder_link = f"https://drive.google.com/drive/folders/{folder_id}"
+
+            return folder_link            
 
         except (google.auth.exceptions.GoogleAuthError, HttpError, FileNotFoundError) as e:
             if retries > 0:
                 print(f"Error occurred: {e}. Retrying... ({retries} retries left)")
                  
-                return self.upload_photo(image_path, name, drive_id, retries - 1)
+                return self.upload_photo(image_path, video_path, name, drive_id, retries - 1)
             else:
                  
                 err = f"Operation failed after multiple retries: {e}"

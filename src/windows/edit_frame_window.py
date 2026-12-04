@@ -26,6 +26,9 @@ class EditFrameWindow(QWidget):
         label.setStyleSheet("padding-top: 10px; padding-left: 10px;")
         self.layout.addWidget(label, Qt.AlignTop)
 
+        # ICONS
+        self.delete_icon = QIcon(resource_path("assets/icons/trash_icon.png"))
+
 
         self.main_content()
         self.pixmap_viewer = PixmapViewer()
@@ -65,7 +68,6 @@ class EditFrameWindow(QWidget):
         layout = QFormLayout()
         layout.setContentsMargins(0,0,0,0)
         tools_form_widget.setLayout(layout)
-        self.tools_layout.addWidget(tools_form_widget)
 
         # 1 - start
         frame_label = QLabel("Frame Preset: ")
@@ -107,7 +109,6 @@ class EditFrameWindow(QWidget):
 
         delete_preset_btn = QPushButton()
         delete_preset_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.delete_icon = QIcon(resource_path("assets/icons/trash_icon.png"))
         delete_preset_btn.setIcon(self.delete_icon)
         delete_preset_btn.setStyleSheet("background-color: #1fb141; padding: 5px 10px; border-radius: 0.4em")
         delete_preset_btn.clicked.connect(self.delete_preset)
@@ -115,6 +116,8 @@ class EditFrameWindow(QWidget):
         layout.addRow(new_preset_btn, delete_preset_btn)
 
         self.initializePresetDropdown()
+
+        return tools_form_widget
 
 
     def initializePresetDropdown(self):
@@ -146,7 +149,7 @@ class EditFrameWindow(QWidget):
             self.placeholders_list.takeItem(i)
 
         for placeholder in placeholders:
-            self.placeholders_list.addItem(QListWidgetItem(placeholder["count"]))
+            self.placeholders_list.addItem(QListWidgetItem(placeholder["placeholder_id"]))
         
         
         self.frame_viewport.setPlaceholderList(placeholders)
@@ -202,16 +205,21 @@ class EditFrameWindow(QWidget):
         self.main_content_layout.addWidget(self.tools_widget)
         self.main_content_layout.setStretch(1, 1)
 
-        self.tools_form()
-        self.placeholders()
-        self.qrCodeModeSwitcher()
+        
+        placeholders_tool = self.placeholders()
+        tools_form_widget = self.tools_form()
+        is_qr_code_mode = self.qrCodeModeSwitcher()
+
+        self.tools_layout.addWidget(tools_form_widget)
+        self.tools_layout.addWidget(placeholders_tool)
+        self.tools_layout.addWidget(is_qr_code_mode)
 
         # save to file feature later
 
     def qrCodeModeSwitcher(self):
-        self.is_qr_code_mode = QCheckBox("Create QR Code Placeholder")
-        self.is_qr_code_mode.checkStateChanged.connect(self.switchQRCodeMode)
-        self.tools_layout.addWidget(self.is_qr_code_mode)
+        is_qr_code_mode = QCheckBox("Create QR Code Placeholder")
+        is_qr_code_mode.checkStateChanged.connect(self.switchQRCodeMode)
+        return is_qr_code_mode
     
     def switchQRCodeMode(self, state):
         if state == Qt.CheckState.Checked:
@@ -232,7 +240,6 @@ class EditFrameWindow(QWidget):
         placeholders_layout = QVBoxLayout()
         placeholders_layout.setContentsMargins(0,0,0,0)
         placeholders_tool.setLayout(placeholders_layout)
-        self.tools_layout.addWidget(placeholders_tool)
 
         # toolbar ------- start
         toolbar = QWidget()
@@ -253,18 +260,27 @@ class EditFrameWindow(QWidget):
         # toolbar ------ end
 
         # placehoders list ---- start
-        self.frame_viewport.placeholder_added.connect(self.parsePlaceholderInformation)
+        self.frame_viewport.placeholder_list_changed.connect(self.parsePlaceholderInformation)
         self.frame_viewport.qr_code_placeholder_added.connect(self.parseQrCodePlaceholderInformation)
 
         self.placeholders_list = QListWidget()
         placeholders_layout.addWidget(self.placeholders_list)
 
-    def parsePlaceholderInformation(self, placeholder:dict):
-        count = placeholder["count"]
-        self.placeholders_list.addItem(QListWidgetItem(count))
+        return placeholders_tool
 
+    def parsePlaceholderInformation(self, placeholder:dict):
+        identifier = str(placeholder["placeholder_id"])
         current_index = self.frame_preset_dropdown.currentIndex()
-        self.frame_presets.addPlaceholderToPreset(current_index, placeholder)
+        if (placeholder["action"] == "add"):
+            self.placeholders_list.addItem(QListWidgetItem(identifier))
+            self.frame_presets.addPlaceholderToPreset(current_index, placeholder)
+        elif (placeholder["action"] == "delete"):
+            item = self.placeholders_list.findItems(identifier, Qt.MatchFlag.MatchExactly)
+            print(f"to delete item: {item}")
+            if item:
+                self.placeholders_list.takeItem(self.placeholders_list.row(item[0]))
+                print("removed item from qlistwidget")
+                self.frame_presets.removePlaceholderFromPreset(current_index, identifier)
 
     def parseQrCodePlaceholderInformation(self, qr_code_placeholder:dict):
         current_index = self.frame_preset_dropdown.currentIndex()

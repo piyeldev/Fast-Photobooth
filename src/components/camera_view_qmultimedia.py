@@ -1,20 +1,24 @@
-from PySide6.QtWidgets import (QWidget, 
+from PySide6.QtWidgets import (QFormLayout, QLineEdit, QWidget, 
                                QVBoxLayout, 
                                QHBoxLayout, 
                                QLabel, 
                                QPushButton, 
                                QComboBox, 
                                QSizePolicy,)
-from PySide6.QtGui import QFont, QPixmap, QIcon, QPainter, QImage
-from PySide6.QtCore import Qt, QTimer, QElapsedTimer ,QDir
-from PySide6.QtMultimedia import QMediaDevices
+from PySide6.QtGui import QFont, QIntValidator, QPixmap, QIcon, QPainter, QImage
+from PySide6.QtCore import QEvent, Qt, QTimer, QElapsedTimer ,QDir, QUrl, QObject
+from PySide6.QtMultimedia import QCamera, QMediaDevices, QMediaCaptureSession, QMediaRecorder, QMediaFormat, QImageCapture
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from components.captures_list import CapturesList
-from icecream import ic
 from components.resource_path_helper import resource_path
+from components.frame import FramePresets
+from components.video_processor import VideoProcessor
 
 import cv2, os
 from time import strftime
+import os
+import threading
+os.environ["QT_FFMPEG_ENCODING_HW_DEVICE_TYPES"] = ""
 
 class CameraView(QWidget):
     _instance = None
@@ -34,70 +38,107 @@ class CameraView(QWidget):
         self.setLayout(self.layout)
 
         self.layout.setSpacing(0)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-        # OpenCV camera capture
-        self.cap = cv2.VideoCapture(0)
-        w = self.cap.get(cv2.CAP_PROP_FRAME_WIDTH)
-        h = self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
-        self.aspect_ratio = w / h
+        # 1. Setup Media Capture Session
+        self.session = QMediaCaptureSession(self)
+
+        # 2. Setup Camera 
+        self.camera = None
+
+        # 3. Setup Video Preview Widget
+        self.video_widget = QVideoWidget(self)
+        self.session.setVideoOutput(self.video_widget)
+        self.video_widget.setMinimumSize(0, 480)
+
+        # 4. Setup Media Recorder
+        self.recorder = QMediaRecorder(self)
+        self.session.setRecorder(self.recorder)
+        self.recorder.setVideoFrameRate(60)
+
+        # Configure MP4 (H.264, no audio) output format
+        media_format = QMediaFormat()
+        media_format.setFileFormat(QMediaFormat.FileFormat.MPEG4)
+        media_format.setVideoCodec(QMediaFormat.VideoCodec.H264)
+        self.recorder.setMediaFormat(media_format)
+        self.recorder.setQuality(QMediaRecorder.Quality.HighQuality)
+
+        # # Connect recorder signals
+        # self.recorder.errorOccurred.connect(self.on_error)
+
+        # 2. Image Capture Setup
+        self.image_capture = QImageCapture(self)
+        self.image_capture.setFileFormat(QImageCapture.FileFormat.JPEG)
+        self.image_capture.setQuality(QImageCapture.Quality.HighQuality)
+        self.session.setImageCapture(self.image_capture)
+
+        # Connect photo signals
+        self.image_capture.imageSaved.connect(self.on_photo_saved)
+        # self.image_capture.errorOccurred.connect(self.on_photo_error)
 
         # recording timer
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update_timer)
+        self.timer.timeout.connect(self.update_timer_and_capture_img)
         self.elapsed_seconds = 0
         self.is_recording = False
-        self.out = None
-
-        self.cam_timer = QTimer()
-        self.cam_timer.timeout.connect(self.update_frame)
-        self.cam_timer.start(60)  # ~30 FPS
-
-        self.cam_placeholder = QLabel()
-        self.self_width = self.width()
-        self.cam_placeholder.setMaximumWidth(self.width())
+        self.shots_count = 0
 
         self.toolbar()
         self.camera_buttons_init()
-        
+        self.bottom_settings()
 
-        self.layout.setContentsMargins(0,0,0,0)
+        # status widget
+        self.status_widget = QLabel()
+
+        # self.layout.setContentsMargins(0,0,0,0)
         self.layout.addWidget(self.toolbar_widget)
-        self.layout.addWidget(self.cam_placeholder, alignment=Qt.AlignTop)
+        self.layout.addWidget(self.video_widget, stretch=1)
         self.layout.addWidget(self.camera_buttons_widget, alignment=Qt.AlignCenter)
+        self.layout.addLayout(self.bottom_settings_layout)
+        # self.layout.addWidget(self.status_widget)
+
+        self.video_processor = VideoProcessor()
+        self.current_video_path = ""
+
+    def bottom_settings(self):
+        self.bottom_settings_layout = QHBoxLayout()
+        self.capture_interval_widget = QWidget()
+        capture_interval_widget_layout = QHBoxLayout()
+        self.capture_interval_widget.setLayout(capture_interval_widget_layout)
+        self.capture_interval = QLineEdit()
+        self.capture_interval.setValidator(QIntValidator(5, 60))
+        self.capture_interval.setMaximumWidth(50)
+        self.capture_interval.setText("10")
+        capture_interval_lbl = QLabel("Capture Interval: ")
+        capture_interval_widget_layout.addWidget(capture_interval_lbl)
+        capture_interval_widget_layout.addWidget(self.capture_interval)
+        capture_interval_widget_layout.addWidget(QLabel("seconds"))
+
+        self.frame_presets = FramePresets()
+        frames_count = len(self.frame_presets.getPresets())
+
+        self.shots_count_lbl = QLabel("Shots: ")
+        self.shots_count_widg = QLabel()
+
+        if (frames_count == 0):
+            self.shots_count_widg.setText("0")
+        else:
+            self.shots_count_widg.setText(str(self.frame_presets.getPlaceholderCount(self.frame_presets.getCurrentIndex())))
+        
+        self.bottom_settings_layout.addWidget(self.capture_interval_widget)
+        self.bottom_settings_layout.addWidget(self.shots_count_lbl)
+        self.bottom_settings_layout.addWidget(self.shots_count_widg)
 
     def get_available_cameras(self):
-        available_cameras = QMediaDevices.videoInputs()
+        self.available_cameras = QMediaDevices.videoInputs()
         list_cameras = []
-        for camera in available_cameras:
+        for camera in self.available_cameras:
             camera_id = camera.id().data().decode('utf-8') if camera.id().data() else ''
             cam_info = f'{camera.description()}'
 
             list_cameras.append(cam_info)
         
         return list_cameras
-    
-    def update_frame(self):
-        ret, frame = self.cap.read()
-        if not ret:
-            return
-        
-        # Write frame if recording
-        if self.is_recording and self.out:
-            self.out.write(frame)
-
-        # convert for display
-        w = self.cap.get(cv2.CAP_PROP_FRAME_WIDTH)
-        h = self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
-        height = int((self.self_width * h) /w)
-        # print(f'{self.self_width}x{height} ratio: {w/h}, imgW: {w} | imgH: {h}')
-        display_frame = cv2.resize(frame, (self.self_width, height), interpolation=cv2.INTER_AREA)
-
-        # Convert frame to QImage
-        rgb = cv2.cvtColor(display_frame, cv2.COLOR_BGR2RGB)
-        h, w, ch = rgb.shape
-        qimg = QImage(rgb.data, w, h, ch * w, QImage.Format_RGB888)
-        self.cam_placeholder.setPixmap(QPixmap.fromImage(qimg))
 
     def toolbar(self):
         self.toolbar_widget = QWidget()
@@ -138,16 +179,10 @@ class CameraView(QWidget):
     def choose_camera_dropdown(self):
         # camera list dropdown
         self.camera_list = QComboBox()
-        self.camera_list.setMaximumWidth(160)
+        self.camera_list.setMinimumWidth(200)
         self.camera_list.setObjectName("cam_list")
-
         self.camera_list.addItems(self.get_available_cameras())
-
-        self.camera_list.view().window().setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
-        self.camera_list.view().window().setAttribute(Qt.WA_TranslucentBackground)
-
         self.camera_list.setFont(QFont("Poppins", 10, QFont.Weight.DemiBold))
-
         self.toolbar_widget_layout.addWidget(self.camera_list)
         self.camera_list.setStyleSheet("""
         
@@ -161,26 +196,21 @@ class CameraView(QWidget):
         """)
         self.current_camera_index = self.camera_list.currentIndex()
         self.camera_list.currentIndexChanged.connect(self.change_camera)
+
+        # intialize and turn on camera
+        if self.available_cameras:
+            self.change_camera(self.current_camera_index)
     
     def change_camera(self, index):
         # Release old camera safely
-        if self.cap is not None and self.cap.isOpened():
-            self.cap.release()
-            cv2.waitKey(100)  # small delay to let device free
+        if self.camera:
+            self.camera.stop()
 
-        # Try indices until we find a working camera
-        for try_index in range(index, index + 3):  # try next 2 if fail
-            cap = cv2.VideoCapture(try_index)
-            if cap.isOpened():
-                self.cap = cap
-                print(f"success: opened camera {try_index}")
-                return True
-            else:
-                cap.release()
-        
-        self.camera_list.setCurrentIndex(self.current_camera_index)
-        print("err: no camera found in tried indices")
-        return False
+        device = self.available_cameras[index]
+        self.camera = QCamera(device, self)
+
+        self.session.setCamera(self.camera)
+        self.camera.start()
 
         
     def camera_buttons_init(self):
@@ -218,23 +248,20 @@ class CameraView(QWidget):
         self.take_pic_btn_widg.clicked.connect(self.capture_image)
 
     def capture_image(self):
-        time_date = strftime('%Y%m%d-%H%M%S')
-        dir = QDir.homePath() + f"/Pictures/FastPhotoCaptures"
+        if self.image_capture.isReadyForCapture:
+            time_date = strftime('%Y%m%d-%H%M%S')
+            dir = QDir.homePath() + f"/Pictures/FastPhotoCaptures"
 
-        if not os.path.exists(dir):
-            os.mkdir(dir)
-        
-        save_file = dir + f'/CAPTURED_{time_date}.jpg'
-        ret, frame = self.cap.read()
-        if ret:
-            cv2.imwrite(save_file, frame)
+            if not os.path.exists(dir):
+                os.mkdir(dir)
+            
+            save_file = dir + f'/CAPTURED_{time_date}.jpg'
+            self.image_capture.captureToFile(save_file)
 
-        self.display_to_captures_list(save_file)
-
-    def display_to_captures_list(self, img_path: str):
-        print("display "+img_path)
+    def on_photo_saved(self, capture_id, save_file):
+        print("display "+ save_file)
         captures_list = CapturesList()
-        captures_list.addPicture(img_path)
+        captures_list.addPicture(save_file)
 
     def record_vid_btn(self):
         self.record_btn = QPushButton("Record and Auto Capture")
@@ -264,10 +291,6 @@ class CameraView(QWidget):
             color: white;
         }
         """)
-        # self.elapsed_timer = QElapsedTimer()
-        # self.update_interval = 100
-        # self.timer = QTimer(self)
-        # self.timer.timeout.connect(self.update_display)
 
     def record_vid(self):
         if not self.is_recording:
@@ -288,11 +311,16 @@ class CameraView(QWidget):
                 }
                 """)
             self.start_recording()
+            self.camera_list.setEnabled(False)
+            self.is_recording = True
+            self.take_pic_btn_widg.setEnabled(False)
         else:
             self.timer.stop()
             self.record_btn.setText("Start Recording")
             self.stop_recording()
-
+            self.camera_list.setEnabled(True)
+            self.is_recording = False
+            self.take_pic_btn_widg.setEnabled(True)
             self.record_btn.setStyleSheet("""
                 QPushButton {
                     padding: 0 15 0 15;
@@ -306,18 +334,33 @@ class CameraView(QWidget):
                     color: white;
                 }
                 """)
-    
-    def update_timer(self):
+            # process the video
+            threading.Thread(
+                target=self.video_processor.photoboothEffect,
+                args=(self.current_video_path,),
+                daemon=True
+            ).start()
+            
+
+    def update_timer_and_capture_img(self):
         self.elapsed_seconds += 1
         self.record_btn.setText(f"Recording: {self.elapsed_seconds}s")
 
-    def start_recording(self):
-        fourcc = cv2.VideoWriter.fourcc(*'mp4v')
-        width  = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        fps    = self.cap.get(cv2.CAP_PROP_FPS) or 30.0  
+        # if elapsed seconds is
+        reversed_count = (10 - self.elapsed_seconds % int(self.capture_interval.text()))
+        self.status_widget.setText(str(reversed_count))
+        # meaning: when the elapsed_seconds goes to %10 == 0, then capture
+        if (reversed_count == 10 and self.elapsed_seconds != 0):
+            self.capture_image() # captures image
+            self.shots_count += 1
 
-        print(f'{width}x{height} @{fps}fps')
+        if (self.shots_count == self.frame_presets.getPlaceholderCount(self.frame_presets.getCurrentIndex())):
+            self.record_vid() # turns off the recording because is_recording is true
+            
+        # if (self.elapsed_seconds % int(self.capture_interval.text()) == 0):
+        
+
+    def start_recording(self):
         time_date = strftime('%Y%m%d-%H%M%S')
         dir = QDir.homePath() + f"/Pictures/FastPhotoCaptures"
 
@@ -325,14 +368,11 @@ class CameraView(QWidget):
             os.mkdir(dir)
         
         save_file = dir + f'/VIDEO_{time_date}.mp4'
+        self.recorder.setOutputLocation(QUrl.fromLocalFile(save_file))
+        self.recorder.record()
 
-        self.out = cv2.VideoWriter(save_file, fourcc, fps, (width, height))
-        self.is_recording = True
-        print("Recording started...")
+        self.current_video_path = save_file
     
     def stop_recording(self):
-        self.is_recording = False
-        if self.out:
-            self.out.release()
-            self.out = None
-        print("Recording stopped.")
+        self.status_widget.clear()
+        self.recorder.stop()

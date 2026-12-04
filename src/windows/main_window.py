@@ -23,11 +23,7 @@ class MainWindow(QMainWindow):
         self.main_view()
 
         self.main_layout.addWidget(self.top_bar)
-        self.main_layout.addWidget(self.scrollable)
-
-
-
-
+        self.main_layout.addWidget(self.main_view_widget)
 
     def main_view(self):
         screen = QApplication.primaryScreen().availableGeometry()
@@ -40,21 +36,27 @@ class MainWindow(QMainWindow):
         self.main_view_widget.setLayout(self.main_view_layout)
         self.left_side = LeftSide()
 
+        # self.tools_view_wrapper = QWidget()
+        # self.tools_view_wrapper_layout = QHBoxLayout()
+        # self.tools_view_wrapper.setLayout(self.tools_view_wrapper_layout)
+
+        # self.tools_view_wrapper_layout.addWidget(ToolsView())
+        # tools_view_wrapper_layout = QVBoxLayout(ToolsView())
         self.main_view_layout.addWidget(self.left_side, alignment=Qt.AlignTop)
         self.main_view_layout.addWidget(ToolsView())
 
-        self.scrollable = QScrollArea()
-        self.scrollable.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scrollable.setWidgetResizable(True)
-        self.scrollable.setWidget(self.main_view_widget)
+        # self.scrollable = QScrollArea()
+        # self.scrollable.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # self.scrollable.setWidgetResizable(True)
+        # self.scrollable.setWidget(self.main_view_widget)
 
-        # Apply custom scrollbar style
-        self.scrollable.setStyleSheet("""
-            QScrollArea {
-                border: none;
-            }
+        # # Apply custom scrollbar style
+        # self.scrollable.setStyleSheet("""
+        #     QScrollArea {
+        #         border: none;
+        #     }
 
-        """)
+        # """)
         
         print(f'screen width: {screen_width}, current width: {self.width()}')
 

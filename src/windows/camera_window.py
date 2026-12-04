@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtCore import QTimer
-from components.camera_view import CameraView
+from components.camera_view_qmultimedia import CameraView
 import cv2
 
 class CameraWindow(QWidget):

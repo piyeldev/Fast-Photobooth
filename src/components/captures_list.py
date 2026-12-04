@@ -49,7 +49,6 @@ class CapturesList(QWidget):
         self.image_overlayer.overlay_image_made.connect(self.displayOverlayedImage)
 
     def displayOverlayedImage(self, path:str):
-        # # ic()
         if len(self.pictures) == 0:
             self.frame_presets.setCurrentOverlayedImage("")
         else:
